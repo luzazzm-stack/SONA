@@ -2,6 +2,7 @@ package app.sona.playback
 
 import android.app.Application
 import android.net.Uri
+import android.os.Bundle
 import android.content.ComponentName
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
@@ -10,9 +11,10 @@ import androidx.lifecycle.viewModelScope
 import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import app.sona.core.Song
 import app.sona.core.SonaRepeat
@@ -21,10 +23,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.Future
 
 private const val TAG = "SonaPlayer"
-private const val MAX_CONSECUTIVE_ERRORS = 3
 
 @Immutable
 data class PlayerUi(
@@ -49,40 +52,38 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var released = false
     private var queue: List<Song> = emptyList()
     private var pending: (() -> Unit)? = null
-    private var consecutiveErrors = 0
 
     private val _ui = MutableStateFlow(PlayerUi())
     val ui = _ui.asStateFlow()
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = pushState()
+    }
 
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_READY) consecutiveErrors = 0
-        }
-
-        // The SKIPPING on error lives in PlaybackService (it survives the UI being
-        // swiped away; doing it here too would double-skip). This side only surfaces
-        // the message, using a mirrored counter driven by the same player events so
-        // its idea of "the service gave up" matches the service's.
-        override fun onPlayerError(error: PlaybackException) {
-            val c = controller ?: return
-            val title = c.currentMediaItem?.mediaMetadata?.title ?: "unknown"
-            consecutiveErrors++
-            _ui.update {
-                it.copy(
-                    error = if (consecutiveErrors < MAX_CONSECUTIVE_ERRORS && c.hasNextMediaItem())
-                        "Skipped \"$title\" — file couldn't be played"
-                    else
-                        "Playback stopped: couldn't play \"$title\""
-                )
+    // Skipping on error, the skip budget and "which song failed / did it give up" all live in
+    // PlaybackService (it survives the UI being swiped away). It tells us with a custom command;
+    // this side only turns that into the one-shot message.
+    private val controllerListener = object : MediaController.Listener {
+        override fun onCustomCommand(
+            controller: MediaController,
+            command: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (command.customAction == ACTION_PLAYBACK_ERROR) {
+                val title = args.getString(EXTRA_FAILED_TITLE) ?: "unknown"
+                val msg = if (args.getBoolean(EXTRA_STOPPED))
+                    "Playback stopped: couldn't play \"$title\""
+                else
+                    "Skipped \"$title\" — file couldn't be played"
+                _ui.update { it.copy(error = msg) }
             }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
     }
 
     init {
         val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
-        val future = MediaController.Builder(app, token).buildAsync()
+        val future = MediaController.Builder(app, token).setListener(controllerListener).buildAsync()
         controllerFuture = future
         future.addListener({
             if (released) return@addListener
@@ -118,7 +119,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun playQueue(songs: List<Song>, startIndex: Int) {
         val c = controller ?: run { pending = { playQueue(songs, startIndex) }; return }
         if (songs.isEmpty()) return
-        consecutiveErrors = 0 // fresh queue, fresh skip budget
         queue = songs
         c.shuffleModeEnabled = false
         c.setMediaItems(songs.map { it.toMediaItem() }, startIndex.coerceIn(0, songs.lastIndex.coerceAtLeast(0)), 0L)
@@ -130,9 +130,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun playShuffled(songs: List<Song>) {
         val c = controller ?: run { pending = { playShuffled(songs) }; return }
         if (songs.isEmpty()) return
-        consecutiveErrors = 0 // fresh queue, fresh skip budget
         queue = songs
         c.shuffleModeEnabled = true
+        // Random start song. The queue (and what pushState() shows) stays in list order; the service
+        // puts the start song first in the shuffle order, so every song plays once from there.
         c.setMediaItems(songs.map { it.toMediaItem() }, songs.indices.random(), 0L)
         c.prepare()
         c.play()
