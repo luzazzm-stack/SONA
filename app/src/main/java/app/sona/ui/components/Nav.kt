@@ -2,6 +2,7 @@ package app.sona.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,6 +102,9 @@ fun BottomBar(current: SonaTab, modifier: Modifier = Modifier, onSelect: (SonaTa
         modifier
             .fillMaxWidth()
             .background(NavBg)
+            // Swallow taps on the bar's empty gaps: without this they fall through to the list behind it
+            // and start a hidden song. The tab items below are hit-tested first, so they still work.
+            .pointerInput(Unit) { detectTapGestures { } }
             .navigationBarsPadding()
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
