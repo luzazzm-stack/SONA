@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +98,14 @@ private fun detailData(d: Detail, state: LibraryState): DetailData = when (d) {
     }
 }
 
+// Key of the per-detail saved UI state: one entry per album / artist / folder, so opening another
+// detail never inherits the previous one's scroll position.
+private fun Detail.stateKey(): String = when (this) {
+    is Detail.AlbumD -> "detail/album/$id"
+    is Detail.ArtistD -> "detail/artist/$name"
+    is Detail.FolderD -> "detail/folder/$path"
+}
+
 // AnimatedContent key for the detail layer (tabs use the SonaTab value itself).
 private const val DETAIL_LAYER = "detail"
 
@@ -110,6 +119,7 @@ fun SonaRoot(libVm: LibraryViewModel, playerVm: PlayerViewModel) {
     val tab = rememberSaveable { mutableStateOf(SonaTab.Library) }
     val detail = rememberSaveable(stateSaver = DetailSaver) { mutableStateOf<Detail?>(null) }
     val nowPlaying = rememberSaveable { mutableStateOf(false) }
+    val saveableStateHolder = rememberSaveableStateHolder()
 
     // Last non-null detail, kept so SongCollectionScreen can still draw through its exit
     // animation (detail itself is nulled instantly on back). Never cleared — keep-until-next-open.
@@ -172,23 +182,30 @@ fun SonaRoot(libVm: LibraryViewModel, playerVm: PlayerViewModel) {
                 },
                 label = "contentLayer",
             ) { layer ->
-                if (layer == DETAIL_LAYER) {
-                    val d = detail.value ?: lastDetail
-                    val dd = remember(d, state.songs) { d?.let { detailData(it, state) } }
-                    if (dd != null) SongCollectionScreen(
-                        title = dd.title, subtitle = dd.subtitle, artworkUri = dd.art, songs = dd.songs,
-                        curId = curId, isPlaying = isPlaying, favorites = state.favorites,
-                        onBack = { detail.value = null },
-                        onPlay = { if (dd.songs.isNotEmpty()) play(dd.songs, 0) },
-                        onShuffle = { if (dd.songs.isNotEmpty()) shuffleAll(dd.songs) },
-                        onPlaySong = play, onToggleFav = toggleFav,
-                    )
-                } else when (layer as SonaTab) {
-                    SonaTab.Library -> LibraryScreen(
-                        state, curId, isPlaying, play, shuffleAll, openAlbum, openArtist, openFolder, toggleFav,
-                    )
-                    SonaTab.Search -> SearchScreen(state, curId, isPlaying, play, toggleFav)
-                    SonaTab.Settings -> SettingsScreen(state.songs.size) { libVm.load() }
+                // Each layer (a tab, or one specific detail) keeps its own saved UI state. Without
+                // this the outgoing layer's list scroll positions and SearchScreen's query die when
+                // AnimatedContent drops it after the exit animation.
+                val stateKey = if (layer == DETAIL_LAYER) (detail.value ?: lastDetail)?.stateKey() ?: DETAIL_LAYER
+                else (layer as SonaTab).name
+                saveableStateHolder.SaveableStateProvider(stateKey) {
+                    if (layer == DETAIL_LAYER) {
+                        val d = detail.value ?: lastDetail
+                        val dd = remember(d, state.songs) { d?.let { detailData(it, state) } }
+                        if (dd != null) SongCollectionScreen(
+                            title = dd.title, subtitle = dd.subtitle, artworkUri = dd.art, songs = dd.songs,
+                            curId = curId, isPlaying = isPlaying, favorites = state.favorites,
+                            onBack = { detail.value = null },
+                            onPlay = { if (dd.songs.isNotEmpty()) play(dd.songs, 0) },
+                            onShuffle = { if (dd.songs.isNotEmpty()) shuffleAll(dd.songs) },
+                            onPlaySong = play, onToggleFav = toggleFav,
+                        )
+                    } else when (layer as SonaTab) {
+                        SonaTab.Library -> LibraryScreen(
+                            state, curId, isPlaying, play, shuffleAll, openAlbum, openArtist, openFolder, toggleFav,
+                        )
+                        SonaTab.Search -> SearchScreen(state, curId, isPlaying, play, toggleFav)
+                        SonaTab.Settings -> SettingsScreen(state.songs.size) { libVm.load() }
+                    }
                 }
             }
         }
