@@ -19,8 +19,8 @@ android {
         applicationId = "app.sona"
         minSdk = 26
         targetSdk = 33
-        versionCode = 6
-        versionName = "0.2.1"
+        versionCode = 7
+        versionName = "0.2.2"
         base.archivesName.set("SONA-v$versionName")
         vectorDrawables.useSupportLibrary = true
     }
