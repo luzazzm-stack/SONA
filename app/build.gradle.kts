@@ -94,4 +94,6 @@ dependencies {
 
     // Album art loading (content:// URIs)
     implementation("io.coil-kt:coil-compose:2.5.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

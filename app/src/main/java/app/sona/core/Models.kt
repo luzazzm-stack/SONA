@@ -16,7 +16,10 @@ data class Song(
     val track: Int,
     val path: String,
     val dateAdded: Long,
-)
+) {
+    /** Stable identity for favorites (survives a rebuilt MediaStore / a new phone); see [stableSongKey]. */
+    val key: String = stableSongKey(path, id)
+}
 
 @Immutable
 data class Album(
