@@ -10,17 +10,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -174,10 +179,8 @@ fun NowPlayingScreen(
         )
         Box(Modifier.matchParentSize().background(ScrimStrong))
 
-        Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        // Pieces are built once and placed by the portrait or landscape layout below.
+        val topBar: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(44.dp).clickable { onClose() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.KeyboardArrowDown, "close", tint = TextPrimary, modifier = Modifier.size(30.dp))
@@ -185,30 +188,33 @@ fun NowPlayingScreen(
                 Text("NOW PLAYING", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 Spacer(Modifier.size(44.dp))
             }
-
-            Spacer(Modifier.weight(1f))
-            // Inline AlbumArt-alike so the artwork can crossfade (250 ms) and settle in scale on
-            // track change. graphicsLayer reads artScale in the layer block only, so the spring
-            // never recomposes this subtree.
-            Box(
-                Modifier
-                    .fillMaxWidth(0.82f)
-                    .aspectRatio(1f)
-                    .graphicsLayer { scaleX = artScale.value; scaleY = artScale.value }
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Brush.linearGradient(listOf(Surface3, Surface2))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(song.title.trim().firstOrNull()?.uppercase() ?: "♪", color = TextMuted, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                AsyncImage(
-                    model = artRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
-                )
+        }
+        // Inline AlbumArt-alike so the artwork can crossfade (250 ms) and settle in scale on
+        // track change. graphicsLayer reads artScale in the layer block only, so the spring
+        // never recomposes this subtree. The cover is a square that fits BOTH the width and the
+        // height it is given, so it can never push the controls off a short (landscape) screen.
+        val cover: @Composable (Modifier, Float) -> Unit = { slot, widthFraction ->
+            BoxWithConstraints(slot.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                val side = minOf(maxWidth * widthFraction, maxHeight)
+                Box(
+                    Modifier
+                        .size(side)
+                        .graphicsLayer { scaleX = artScale.value; scaleY = artScale.value }
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Brush.linearGradient(listOf(Surface3, Surface2))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(song.title.trim().firstOrNull()?.uppercase() ?: "♪", color = TextMuted, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    AsyncImage(
+                        model = artRequest,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
             }
-            Spacer(Modifier.weight(1f))
-
+        }
+        val controls: @Composable ColumnScope.() -> Unit = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(song.title, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -262,7 +268,28 @@ fun NowPlayingScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(20.dp))
+        }
+
+        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp)) {
+            val landscape = maxWidth > maxHeight
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                topBar()
+                if (landscape) {
+                    // Wide and short: cover on the left, controls on the right (scrollable as a
+                    // last resort in a very short window).
+                    Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        cover(Modifier.weight(1f).fillMaxHeight(), 1f)
+                        Spacer(Modifier.width(24.dp))
+                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { controls() }
+                        }
+                    }
+                } else {
+                    cover(Modifier.weight(1f).fillMaxWidth(), 0.82f)
+                    controls()
+                    Spacer(Modifier.height(20.dp))
+                }
+            }
         }
     }
 }
