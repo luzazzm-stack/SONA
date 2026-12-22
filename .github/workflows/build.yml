@@ -18,25 +18,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.5'
-      - name: Ensure fixed signing keystore
+      # The key is a repository secret, never a file in the repo. Without it the build is only a check.
+      - name: Signing key
+        id: signing
+        env:
+          KEY_B64: ${{ secrets.SONA_KEY_B64 }}
+          KEY_PROPS: ${{ secrets.SONA_KEY_PROPS }}
         run: |
-          mkdir -p keystore
-          if [ ! -f keystore/sona-debug.jks ]; then
-            keytool -genkeypair -v -keystore keystore/sona-debug.jks \
-              -storepass sonakey -keypass sonakey -alias sona \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=SONA,O=SONA,C=NP"
-            echo "generated new keystore"
-          else
-            echo "using committed keystore"
+          if [ -n "$KEY_B64" ] && [ -n "$KEY_PROPS" ]; then
+            mkdir -p "$RUNNER_TEMP/signing"
+            printf '%s' "$KEY_B64" | base64 -d > "$RUNNER_TEMP/signing/sona.jks"
+            printf '%s\n' "$KEY_PROPS" > "$RUNNER_TEMP/signing/sona.properties"
+            echo "SONA_SIGNING=$RUNNER_TEMP/signing/sona.properties" >> "$GITHUB_ENV"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
       - run: gradle assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
-        with:
-          name: signing-keystore
-          path: keystore/sona-debug.jks
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.ready == 'true'
         with:
           name: SONA-debug-apk
           path: app/build/outputs/apk/debug/SONA-*.apk
